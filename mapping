@@ -1,0 +1,712 @@
+package com.bbl.dgen.fres.common;
+
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+
+import com.bbl.dgen.fres.db.dto.V_FRESJobSchedule;
+import com.bbl.dgen.fres.dto.CurrencyAmount;
+import com.bbl.dgen.fres.dto.DateInfo;
+import com.bbl.dgen.fres.dto.FRESRequest;
+import com.bbl.dgen.fres.dto.NamePairValue;
+import com.bbl.dgen.fres.dto.Reference;
+import com.bbl.dgen.fres.dto.engine.FRESErrorInfo;
+import com.bbl.dgen.fres.dto.mb.FRESResponseMB;
+import com.bbl.dgen.fres.dto.mb.JobSchedule;
+import com.bbl.dgen.fres.dto.mb.PaymentAdditionalInfo;
+import com.bbl.dgen.fres.helper.JSONHelper;
+import com.bbl.dgen.fres.log.Logging;
+import com.bbl.dgen.fres.staticdata.FRESStaticData;
+import com.bbl.dgen.fres.utils.FresUtils;
+import com.fasterxml.jackson.core.JsonProcessingException;
+
+public class FRESCommon {
+
+	private DateTimeFormatter fmtFullDate = DateTimeFormatter.ofPattern("yyyyMMddHHmmss");
+	private DateTimeFormatter fmtyyyyMMDD = DateTimeFormatter.ofPattern("yyyyMMdd");
+	private DateTimeFormatter fmtddMMyyyy = DateTimeFormatter.ofPattern("dd/MM/yyyy");
+	private DateTimeFormatter fmtFullDateDMY = DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm:ss");
+	private Logging log = new Logging("info-logging");
+	
+	public List<FRESResponseMB> convertVFresJobSchedulesToFRESResponseMB(final String headerFunction, final List<V_FRESJobSchedule> vFresJobSchedules, final boolean getAllJobSchduleData) {
+		return convertVFresJobSchedulesToFRESResponseMB(headerFunction, vFresJobSchedules, getAllJobSchduleData, false, null);
+	}
+	
+	public List<FRESResponseMB> convertVFresJobSchedulesToFRESResponseMB(final String headerFunction, final List<V_FRESJobSchedule> vFresJobSchedules, final boolean getAllJobSchduleData, 
+			final boolean isCallCenter, List<String> payeeCreditCards) {
+		List<FRESResponseMB> outputs = new ArrayList<FRESResponseMB>();
+		LocalDate today = LocalDate.now();
+		
+		try {
+
+			if (vFresJobSchedules != null) {
+				
+				final FresUtils fresUtils = new FresUtils();
+				// For Loop
+				for (int i = 0; i < vFresJobSchedules.size(); i++) {
+					// Loop each Transaction
+					final V_FRESJobSchedule vFresJobSchedule = vFresJobSchedules.get(i);
+					if (vFresJobSchedule != null) {
+
+						final FRESRequest fresRequest = (FRESRequest) JSONHelper.convJSONToObj(vFresJobSchedule.getPayload(), FRESRequest.class, true);
+
+						FRESResponseMB fresResp = null;
+
+						for (int j = 0; j < outputs.size(); j++) {
+							// Validate of current id
+							final FRESResponseMB fresRespTemp = outputs.get(j);
+							if (fresRespTemp.getInstructionId().equalsIgnoreCase(vFresJobSchedule.getInstructionId())) {
+								fresResp = fresRespTemp;
+								break;
+							}
+
+						}
+						if (fresResp == null) {
+							// Header
+
+							fresResp = new FRESResponseMB();
+							outputs.add(fresResp);
+							fresResp.setInstructionId(vFresJobSchedule.getInstructionId());
+							fresResp.setShowInstructionId(fresUtils.getShowInstruction(vFresJobSchedule.getInstructionId()));
+							fresResp.setStatus(vFresJobSchedule.getRequestStatus());
+							fresResp.setAdditionalInfos(fresRequest.getAdditionalInfos());
+							fresResp.setAmount(fresRequest.getAmount());
+							fresResp.setFromAcct(fresRequest.getFromAcct());
+							
+							fresResp.setTotalTransaction(vFresJobSchedule.getTotalTrnx());
+							fresResp.setNote(fresRequest.getNote());
+							
+							fresResp.setScheduleRequest(fresRequest.getSchedule());
+							fresResp.setEmail(fresRequest.getEmail());
+							fresResp.setMobile(fresRequest.getMobile());
+							fresResp.getScheduleRequest().setCreateDatetime(vFresJobSchedule.getReceiveRequestDate().format(fmtFullDate));
+														
+							if(vFresJobSchedule.getFresReqType()!=null && vFresJobSchedule.getFresReqType().equalsIgnoreCase(FRESStaticData.FRES_REQ_TYPE_BILLPYMT)) {
+								//Payment
+								fresResp.setServiceCode(fresRequest.getServiceCode());
+								fresResp.setTaxId(fresRequest.getTaxId());
+								fresResp.setFlag(fresRequest.getFlag());
+								
+								if(isCallCenter && fresRequest.getReferences() != null && !fresRequest.getReferences().isEmpty() && isBillerCreditCard(fresRequest.getServiceCode(), payeeCreditCards)) {
+									for(int v=0;v<fresRequest.getReferences().size();v++) {
+										final Reference ref = fresRequest.getReferences().get(v);
+										if(ref != null && ref.getValue() != null && !ref.getValue().isEmpty()) {
+											ref.setValue(setMarkUp(ref.getValue()));
+										}
+									}
+								} 
+								
+								fresResp.setReferences(fresRequest.getReferences());
+								fresResp.setTransactionSubType(fresRequest.getTransactionSubType());
+								
+							}else {
+								//Transfer
+								fresResp.setToAcct(fresRequest.getToAcct());
+								fresResp.setTransferType(fresRequest.getTransferType());
+								fresResp.setTransferSubType(fresRequest.getTransferSubType());
+							}
+							
+							if(isCallCenter) {
+							
+								//toacct >> payeeName
+								if(vFresJobSchedule.getFresReqType()!=null && vFresJobSchedule.getFresReqType().equalsIgnoreCase(FRESStaticData.FRES_REQ_TYPE_BILLPYMT)) {
+									//billername
+									for(int k=0; k < fresRequest.getNote().getMisc().size(); k++) {
+										final NamePairValue miscTemp = fresRequest.getNote().getMisc().get(k);
+										if(miscTemp != null) {
+											if(miscTemp.getName().equalsIgnoreCase(FRESStaticData.PAYEE_NAME)) {
+												fresResp.setBillerName(miscTemp.getValue());
+												
+											}
+											
+										}
+									}
+									
+									fresResp.setTransferType(vFresJobSchedule.getTransferType());
+									
+									//TransferSubType
+									fresResp.setTransferSubType(fresRequest.getTransactionSubType());
+									//TransactionSubType
+									fresResp.setTransactionSubType(null);
+									
+									if(vFresJobSchedule.getPayeeType()!=null) {
+										fresResp.setPayeeType(vFresJobSchedule.getPayeeType());
+									}
+									
+								}
+								
+							
+								if(vFresJobSchedule.getFirstProcessDate()!=null) {
+									fresResp.setFirstTransactionDate(convertLocalDateToDateInfo(vFresJobSchedule.getFirstProcessDate()));
+								}
+
+								if(vFresJobSchedule.getLastProcessDate()!=null) {
+									fresResp.setFinalTransactionDate(convertLocalDateToDateInfo(vFresJobSchedule.getLastProcessDate()));
+								}
+
+								if(vFresJobSchedule.getCancelDate()!=null) {
+									fresResp.setCancelledDatetime(vFresJobSchedule.getCancelDate().format(fmtFullDate));
+								}
+								
+							}
+							
+						}
+
+						LocalDate tempLocalDate = LocalDate.parse(vFresJobSchedule.getProcessDate().toString());
+						
+						if(getAllJobSchduleData) {
+							
+							final JobSchedule jobShedule = new JobSchedule();
+							jobShedule.setProcessDate(calProcessDateOrLastUpdateDate(isCallCenter, vFresJobSchedule.getStatus(), vFresJobSchedule.getProcessDate(), vFresJobSchedule.getLastUpdateDate()));
+							
+							final FRESErrorInfo fresErrorInfo = getFRESErrorInfo(vFresJobSchedule.getErrorMsg());
+							if(fresErrorInfo!=null) {
+								jobShedule.setErrorCode(fresErrorInfo.getShowErrorCode());
+								jobShedule.setErrorMsgEn(fresErrorInfo.getShowErrorMessageEN());
+								jobShedule.setErrorMsgTh(fresErrorInfo.getShowErrorMessageTH());
+							}
+							
+							jobShedule.setSeq(vFresJobSchedule.getSeq());
+							jobShedule.setStatus(vFresJobSchedule.getStatus());
+							jobShedule.setFresId(vFresJobSchedule.getFresId());
+							jobShedule.setShowFRESId(fresUtils.getShowFRESID(vFresJobSchedule.getFresId()));
+							
+							if (tempLocalDate.compareTo(today) == 0) {
+								jobShedule.setIsToday(FRESStaticData.STR_Y);
+							} else if (tempLocalDate.compareTo(today) > 0) {
+								jobShedule.setIsUpcoming(FRESStaticData.STR_Y);
+							}
+
+							if(vFresJobSchedule.getFeeAmount()!=null) {
+								final CurrencyAmount fee = new CurrencyAmount();
+								fee.setAmount(vFresJobSchedule.getFeeAmount());
+								fee.setCurrency(vFresJobSchedule.getFeeCurrency());
+								jobShedule.setFee(fee);
+							}
+
+							if(vFresJobSchedule.getAmount()!=null) {
+								final CurrencyAmount amount = new CurrencyAmount();
+								amount.setAmount(vFresJobSchedule.getAmount());
+								amount.setCurrency(vFresJobSchedule.getAmountCurrency());
+								jobShedule.setAmount(amount);
+							}
+							
+							//reference (execute)
+							//if(vFresJobSchedule.getPaymentAdditionalInfos()!=null && !vFresJobSchedule.getPaymentAdditionalInfos().isEmpty()) {
+							//	final PaymentAdditionalInfo pymtAdditionalInfo = (PaymentAdditionalInfo) JSONHelper.convJSONToObj(vFresJobSchedule.getPaymentAdditionalInfos(), PaymentAdditionalInfo.class, true);
+								
+							if(vFresJobSchedule.getPaymentAddiInfos()!=null && !vFresJobSchedule.getPaymentAddiInfos().isEmpty()) {
+								
+								final PaymentAdditionalInfo pymtAdditionalInfo = (PaymentAdditionalInfo) JSONHelper.convJSONToObj(vFresJobSchedule.getPaymentAddiInfos(), PaymentAdditionalInfo.class, true);
+
+								if(pymtAdditionalInfo!=null && pymtAdditionalInfo.getInfos()!=null && !pymtAdditionalInfo.getInfos().isEmpty()) {
+									
+									final List<NamePairValue> infoTemps = new ArrayList<NamePairValue>();
+									
+									for(int k=0; k < pymtAdditionalInfo.getInfos().size(); k++) {
+										
+										final NamePairValue infoTemp = pymtAdditionalInfo.getInfos().get(k);
+										
+										if(infoTemp != null) {		
+
+											if(isCallCenter && infoTemp.getValue() != null && !infoTemp.getValue().isEmpty() && isBillerCreditCard(fresRequest.getServiceCode(), payeeCreditCards)) {
+												infoTemp.setValue(setMarkUp(infoTemp.getValue()));
+											}
+											
+											infoTemps.add(infoTemp);	
+
+//											final NamePairValue infoTempX = new NamePairValue();
+//											infoTempX.setName(infoTemp.getName().replace("PayeeRef", ""));
+//											infoTempX.setValue(infoTemp.getValue());
+//											infosTemp.add(infoTempX);
+										}
+									}
+									
+									if(infoTemps!=null && !infoTemps.isEmpty()) {
+										jobShedule.setReferences(infoTemps);
+									}
+									
+								}
+
+								
+							}
+							
+							
+							fresResp.setSchedules(jobShedule);
+							
+						}else {
+							
+							if (!tempLocalDate.isBefore(today)) {
+								final JobSchedule jobShedule = new JobSchedule();
+								jobShedule.setProcessDate(calProcessDateOrLastUpdateDate(isCallCenter, vFresJobSchedule.getStatus(), vFresJobSchedule.getProcessDate(), vFresJobSchedule.getLastUpdateDate()));
+								
+								final FRESErrorInfo fresErrorInfo = getFRESErrorInfo(vFresJobSchedule.getErrorMsg());
+								if(fresErrorInfo!=null) {
+									jobShedule.setErrorCode(fresErrorInfo.getShowErrorCode());
+									jobShedule.setErrorMsgEn(fresErrorInfo.getShowErrorMessageEN());
+									jobShedule.setErrorMsgTh(fresErrorInfo.getShowErrorMessageTH());
+								}
+								
+								//jobShedule.setErrorCode(vFresJobSchedule.getErrorCode());
+								//jobShedule.setErrorMsg(vFresJobSchedule.getErrorMsg());
+								jobShedule.setSeq(vFresJobSchedule.getSeq());
+								jobShedule.setStatus(vFresJobSchedule.getStatus());
+								jobShedule.setFresId(vFresJobSchedule.getFresId());
+								jobShedule.setShowFRESId(fresUtils.getShowFRESID(vFresJobSchedule.getFresId()));
+								
+								if (tempLocalDate.compareTo(today) == 0) {
+									jobShedule.setIsToday(FRESStaticData.STR_Y);
+								} else if (tempLocalDate.compareTo(today) > 0) {
+									jobShedule.setIsUpcoming(FRESStaticData.STR_Y);
+								}
+
+								fresResp.setSchedules(jobShedule);
+							}
+							
+						}
+					
+					}
+				}
+			}
+
+			//Set 23 field data = blank or null (Excessive data exposure)
+			if (outputs != null && !outputs.isEmpty() && isCallCenter) {
+				
+				for(int i = 0; i < outputs.size(); i++) {
+					
+					final FRESResponseMB output = outputs.get(i);
+
+					if(output.getFromAcct()!=null) {
+						output.getFromAcct().setAccountName("");
+						output.getFromAcct().setBankCode("");
+						output.getFromAcct().setBankShortName("");
+					}
+					
+					if(output.getToAcct()!=null) {
+						output.getToAcct().setBankCode("");
+					}
+					
+					if(output.getNote()!=null) {
+						output.getNote().setCustomerNote("");
+					}
+					
+
+					if(output.getTaxId() != null) {
+						output.getTaxId().setId("");
+						output.getTaxId().setSuffix("");
+						output.getTaxId().setIdFull("");
+						output.getTaxId().setIdTypeOfTax("");
+					}
+					
+					if(output.getFlag()!=null) {
+						output.getFlag().setName("");
+						output.getFlag().setValue(null);
+					}
+					
+					output.setEmail("");
+					output.setMobile("");
+									
+					if(output.getReferences() != null && !output.getReferences().isEmpty()) {		
+						for(int j = 0; j < output.getReferences().size(); j++) {
+							
+							final Reference reference = output.getReferences().get(j);
+							reference.setLabel(null);
+							reference.setRefRequired(null);
+							reference.setFieldValidation(null);
+							reference.setLabelTH(null);
+						}
+					}
+					
+					
+					if(output.getSchedules() != null && !output.getSchedules().isEmpty()) {
+						for(int j = 0; j < output.getSchedules().size(); j++) {	
+							
+							final JobSchedule schedule = output.getSchedules().get(j);
+							schedule.setTrxResult("");
+							schedule.setIsUpcoming("");
+							schedule.setIsToday("");
+						}
+					}
+					
+					if(output.getAdditionalInfos() != null && !output.getAdditionalInfos().isEmpty()) {
+						for(int j = 0; j < output.getAdditionalInfos().size(); j++) {	
+							
+							final NamePairValue namePairValue = output.getAdditionalInfos().get(j);
+							namePairValue.setName("");
+							namePairValue.setValue("");
+						}
+					}
+				}
+			}
+			
+		} catch (JsonProcessingException e) {
+			log.error(headerFunction, e.getMessage(), e);
+		} catch (Exception e) {
+			log.error(headerFunction, e.getMessage(), e);
+		}
+
+//		if (outputs.isEmpty()) {
+//			outputs = null;
+//		}
+
+		return outputs;
+	}
+	
+	private FRESErrorInfo getFRESErrorInfo(final String msg) {
+		
+		FRESErrorInfo output = null;
+		
+		try {
+			if(msg!=null && !msg.isEmpty()) {
+				output = (FRESErrorInfo) JSONHelper.convJSONToObj(msg, FRESErrorInfo.class);
+			}
+		}catch (Exception e) {}
+		
+		return output;
+		
+	}
+	
+	private DateInfo convertLocalDateToDateInfo(final LocalDate localDate) {
+		DateInfo output = null;
+		
+		String strDate = localDate.format(fmtyyyyMMDD);
+		if(strDate!=null && !strDate.trim().isEmpty() && strDate.length()==8) {
+			output = new DateInfo();
+			output.setYear(Integer.valueOf(strDate.substring(0, 4)));
+			output.setMonth(Integer.valueOf(strDate.substring(4, 6)));
+			output.setDay(Integer.valueOf(strDate.substring(6, 8)));
+		}
+		
+		return output;
+		
+	}
+	
+	//new method (status ,processdate, lastUpdateDate) >> check return transactionDate or processDate
+	private String calProcessDateOrLastUpdateDate(final boolean isCallCenter, final String status, final LocalDate processDate, final LocalDateTime lastUpdateDate) {
+		
+		String output =  processDate.format(fmtyyyyMMDD);
+
+		if(isCallCenter) {
+			//CMP,REJ
+			final List<String> statusShowLastUpdateDates = new  ArrayList<String>();
+			statusShowLastUpdateDates.add(FRESStaticData.JOB_STATUS_COMPLETE);
+			statusShowLastUpdateDates.add(FRESStaticData.JOB_STATUS_REJECT);
+			
+			if(status!=null && !status.isEmpty() && statusShowLastUpdateDates.contains(status)) {
+				output = lastUpdateDate.format(fmtFullDateDMY);
+			}else {
+				//PEN,PCS,POS,DEL
+				output =  processDate.format(fmtddMMyyyy);
+			}
+		}
+		return output;
+		
+		
+	}
+
+	private boolean isBillerCreditCard(String serviceCode, List<String> billerCreditCards) {
+
+		boolean result = false;
+		if(billerCreditCards!=null && !billerCreditCards.isEmpty() && billerCreditCards.contains(serviceCode)) {
+			result = true;
+		}
+		return result;
+	}
+
+	private  String setMarkUp(String creditCard) {
+		String creditCardFix = creditCard;
+		if(creditCard.length() == 16) {
+			creditCardFix = creditCard.replace(creditCard.substring(6, 12), "XXXXXX");
+		}
+		return creditCardFix;
+	}
+
+	public List<String> convertStringtoList(final String inputMsg, final String splitX) {
+
+		List<String> outputs = new ArrayList<String>();
+		if (inputMsg != null && !inputMsg.isEmpty()) {
+			outputs = Arrays.asList(inputMsg.split(splitX));
+		}
+		return outputs;
+	}
+	
+}
+
+
+
+-------
+package com.bbl.dgen.fres.exportdata.service;
+import com.bbl.dgen.fres.exportdata.constant.FRESStaticData;
+import com.bbl.dgen.fres.exportdata.dto.*;
+import com.bbl.dgen.fres.exportdata.entity.V_FRESJobSchedule;
+import com.bbl.dgen.fres.exportdata.helper.JSONHelper;
+import com.bbl.dgen.fres.exportdata.helper.Logging;
+import com.bbl.dgen.fres.exportdata.repository.ViewFRESJobScheduleRepository;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Service;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.List;
+
+@Service
+public class ExportDataService {
+
+    private static final String ClassName = ExportDataService.class.getName();
+    private static final Logging log = new Logging(ClassName);
+    private final ViewFRESJobScheduleRepository repository;
+    private final CsvExportService csvExportService;
+  private final GpgService gpgService;
+  private final SFTPService sftpService;
+
+    @Value("${fres.local.out}")
+    private String localOutFolder;
+
+    @Value("${fres.start-date-query:}")
+    private String startDateConfig;
+
+    @Value("${fres.end-date-query:}")
+    private String endDateConfig;
+
+    @Value("${fres.bypass.gpg-sftp:}")
+    private String bypassGpgSftp;
+
+    public ExportDataService(ViewFRESJobScheduleRepository repository,CsvExportService csvExportService ,GpgService gpgService,SFTPService sftpService ) {
+        this.repository = repository;
+        this.csvExportService = csvExportService;
+        this.gpgService = gpgService;
+        this.sftpService = sftpService;
+    }
+
+    @Transactional(timeout = 300)
+    public  void process() throws  IOException{
+        try {
+
+            log.info("---------------------- Export Data Service process() started -------------------");
+
+            LocalDate today = LocalDate.now();
+            LocalDate yesterday = today.minusDays(1);
+
+            LocalDateTime startDateQuery;
+            LocalDateTime endDateQuery;
+
+            List<V_FRESJobSchedule> results = null;
+
+            String fileName;
+            String fileDate = yesterday.format(DateTimeFormatter.ofPattern("yyyyMMdd"));
+
+            String startDateStr = startDateConfig == null ? "" : startDateConfig.trim();
+            String endDateStr = endDateConfig == null ? "" : endDateConfig.trim();
+
+            if (startDateStr.isBlank() || endDateStr.isBlank()) {
+                startDateQuery = yesterday.atStartOfDay();
+                endDateQuery = yesterday.plusDays(1).atStartOfDay();
+                log.info("Daily Export scheduled daily export process initiated. Processing data within the date range: " + yesterday);
+                results = repository.findDailyRoutineJobSchedules(startDateQuery, endDateQuery);
+
+                fileName = "FRES_DAILY_EXPORT_" + fileDate + ".csv";
+            }else{
+                startDateQuery = LocalDate.parse(startDateStr).atStartOfDay();
+                endDateQuery = LocalDate.parse(endDateStr).plusDays(1).atStartOfDay();
+                log.info("Processing transaction for tihe specified date range: " + startDateQuery + ", endDateQuery = " + endDateQuery);
+                results = repository.findAllByReceiveRequestDateBetween(startDateQuery,endDateQuery);
+
+                fileName = "FRES_EXPORT_" + fileDate + "_" + startDateStr.replace("-", "") + "_" + endDateStr.replace("-", "") + ".csv";
+            }
+
+            List<FRESResponseMB> outputs = convertVFresJobSchedulesToFRESResponseMB(results,false);
+            byte[] csvData = csvExportService.export(outputs,fileName);
+//            log.info(ClassName,"process()",JSONHelper.convObjToJSON(outputs,true));
+
+            if (bypassGpgSftp.equalsIgnoreCase(FRESStaticData.STR_Y)) {
+                log.info("Bypass GPG and SFTP upload as per configuration.");
+                saveBytesToFile(csvData, localOutFolder + fileName);
+            }else{
+                String remoteFileName = fileName + ".gpg";
+                byte[] gpgOutput = gpgService.encrypt(csvData, true, true, fileName);
+                log.info("gpgOutput generated byte[] size : "+ gpgOutput.length);
+                sftpService.uploadFile(gpgOutput, remoteFileName);
+                saveBytesToFile(gpgOutput, localOutFolder + remoteFileName);
+                saveBytesToFile(csvData, localOutFolder + fileName);
+
+            }
+            log.info("---------------------- Export Data Service process() End -----------------------");
+
+        }catch (Exception e){
+            log.error("process()",e.getMessage(),e);
+        }
+    }
+
+    public List<FRESResponseMB> convertVFresJobSchedulesToFRESResponseMB(List<V_FRESJobSchedule> jobs,boolean isCallCenter) throws JsonProcessingException {
+        List<FRESResponseMB> outputs = new ArrayList<>();
+        if (jobs == null || jobs.isEmpty()) {
+            return outputs;
+        }
+        for (V_FRESJobSchedule job : jobs) {
+            try {
+                FRESRequest request = (FRESRequest) JSONHelper.convJSONToObj(job.getPayload(), FRESRequest.class, true);
+                FRESResponseMB response = new FRESResponseMB();
+                response.setInstructionId(job.getInstructionId());
+                response.setShowInstructionId(getShowInstruction(job.getInstructionId()));
+                response.setStatus(job.getRequestStatus());
+                response.setFromAcct(request.getFromAcct());
+                response.setToAcct(request.getToAcct());
+                response.setAmount(request.getAmount());
+                response.setEmail(request.getEmail());
+                response.setMobile(request.getMobile());
+                response.setTransferType(request.getTransferType());
+                response.setTransferSubType(request.getTransferSubType());
+                response.setAdditionalInfos(request.getAdditionalInfos());
+                response.setNote(request.getNote());
+                response.setScheduleRequest(request.getSchedule());
+                if (response.getScheduleRequest() != null && job.getReceiveRequestDate() != null) {
+                    response.getScheduleRequest().setCreateDatetime(job.getReceiveRequestDate().format(DateTimeFormatter.ofPattern("yyyyMMddHHmmss")));
+                }
+                if (FRESStaticData.FRES_REQ_TYPE_BILLPYMT.equalsIgnoreCase(job.getFresReqType())) {
+                    response.setServiceCode(request.getServiceCode());
+                    response.setTaxId(request.getTaxId());
+                    response.setFlag(request.getFlag());
+                    response.setReferences(request.getReferences());
+                    response.setTransferType(job.getTransferType());
+                    response.setTransferSubType(request.getTransferSubType());
+                    response.setTransactionSubType(request.getTransactionSubType());
+                    if (request.getNote() != null && request.getNote().getMisc() != null) {
+                        for (NamePairValue misc : request.getNote().getMisc()) {
+                            if (misc != null && FRESStaticData.PAYEE_NAME.equalsIgnoreCase(misc.getName())) {
+                                response.setBillerName(misc.getValue());
+                                break;
+                            }
+                        }
+                    }
+
+                    if (isCallCenter && job.getPayeeType() != null) {
+                        response.setPayeeType(job.getPayeeType());
+                    }
+                }
+
+                response.setTotalTransaction(job.getTotalTrnx());
+                if (job.getFirstProcessDate() != null) {
+                    response.setFirstTransactionDate(convertLocalDateToDateInfo(job.getFirstProcessDate()));
+                }
+                if (job.getLastProcessDate() != null) {
+                    response.setFinalTransactionDate(convertLocalDateToDateInfo(job.getLastProcessDate()));
+                }
+                if (job.getCancelDate() != null) {
+                    response.setCancelledDatetime(job.getCancelDate().format(DateTimeFormatter.ofPattern("yyyyMMddHHmmss")));
+                }
+//                if (job.getPayeeType() != null) {
+//                    response.setPayeeType(job.getPayeeType());
+//                }
+                response.setSchedules(buildJobSchedule(job));
+                outputs.add(response);
+            }
+            catch (Exception e) {
+                log.error("convertVFresJobSchedulesToFRESResponseMB()", e.getMessage(), e);
+            }
+        }
+        return outputs;
+    }
+
+    private JobSchedule buildJobSchedule(V_FRESJobSchedule job) throws JsonProcessingException {
+        JobSchedule schedule = new JobSchedule();
+        schedule.setSeq(job.getSeq());
+        schedule.setStatus(job.getStatus());
+        schedule.setFresId(job.getFresId());
+        if (job.getProcessDate() != null) {
+            schedule.setProcessDate(job.getProcessDate().format(DateTimeFormatter.ofPattern("yyyyMMdd")));
+            LocalDate today = LocalDate.now();
+            if (job.getProcessDate().isEqual(today)) {
+                schedule.setIsToday("Y");
+                schedule.setIsUpcoming("N");
+            } else if (job.getProcessDate().isAfter(today)) {
+                schedule.setIsToday("N");
+                schedule.setIsUpcoming("Y");
+            } else {
+                schedule.setIsToday("N");
+                schedule.setIsUpcoming("N");
+            }
+        }
+        if (job.getFresId() != null) {
+            schedule.setShowFRESId(getShowInstruction(job.getFresId()));
+        }
+        if (job.getFeeAmount() != null) {
+            CurrencyAmount fee = new CurrencyAmount();
+            fee.setAmount(job.getFeeAmount());
+            fee.setCurrency(job.getFeeCurrency());
+            schedule.setFee(fee);
+        }
+        if (job.getAmount() != null) {
+            CurrencyAmount amount = new CurrencyAmount();
+            amount.setAmount(job.getAmount());
+            amount.setCurrency(job.getAmountCurrency());
+            schedule.setAmount(amount);
+        }
+        if (job.getPaymentAddiInfos() != null && !job.getPaymentAddiInfos().isEmpty()) {
+            PaymentAdditionalInfo paymentInfo = (PaymentAdditionalInfo) JSONHelper.convJSONToObj(job.getPaymentAddiInfos(), PaymentAdditionalInfo.class, true);
+            if (paymentInfo != null && paymentInfo.getInfos() != null) {
+                schedule.setReferences(paymentInfo.getInfos());
+            }
+        }
+        if (job.getErrorMsg() != null && !job.getErrorMsg().isBlank()) {
+            String errorMsg = job.getErrorMsg().trim();
+            if (errorMsg.startsWith("{")) {
+                FRESErrorInfo errorInfo = (FRESErrorInfo) JSONHelper.convJSONToObj(errorMsg, FRESErrorInfo.class);
+                if (errorInfo != null) {
+                    schedule.setErrorCode(errorInfo.getShowErrorCode());
+                    schedule.setErrorMsgEn(errorInfo.getShowErrorMessageEN());
+                    schedule.setErrorMsgTh(errorInfo.getShowErrorMessageTH());
+                }
+            } else {
+                schedule.setErrorMsgEn(errorMsg);
+            }
+        }
+        return schedule;
+    }
+
+    public void saveBytesToFile(byte[] fileData, String outputFilePath) throws IOException {
+        Path path = Paths.get(outputFilePath);
+
+        // Creates parents directories if they don't exist
+        if (path.getParent() != null) {
+            Files.createDirectories(path.getParent());
+        }
+
+        // Writes bytes and replaces the file if it already exists
+        Files.write(path, fileData);
+    }
+
+    private String getShowInstruction(String instructionId) {
+        if (instructionId == null) {
+            return null;
+        }
+        if (instructionId.length() <= 8) {
+            return instructionId;
+        }
+        return instructionId.substring(instructionId.length() - 8);
+    }
+
+    private DateInfo convertLocalDateToDateInfo(LocalDate localDate) {
+        if (localDate == null) {
+            return null;
+        }
+
+        DateInfo dateInfo = new DateInfo();
+        dateInfo.setDay(localDate.getDayOfMonth());
+        dateInfo.setMonth(localDate.getMonthValue());
+        dateInfo.setYear(localDate.getYear());
+
+        return dateInfo;
+    }
+}
+
+
